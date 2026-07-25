@@ -129,7 +129,6 @@ export default function Chatbot() {
   const [thinking, setThinking] = useState(false)
   const [suggestionIndex, setSuggestionIndex] = useState(0)
 
-  const responseTimer = useRef(null)
   const messagesEndRef = useRef(null)
 
   const canSend = input.trim().length > 0 && !thinking
@@ -150,12 +149,6 @@ export default function Chatbot() {
     return () => window.clearInterval(suggestionTimer)
   }, [open])
 
-  useEffect(() => {
-    return () => {
-      window.clearTimeout(responseTimer.current)
-    }
-  }, [])
-
   const sendMessage = async (value = input) => {
     const clean = value.trim()
     if (!clean || thinking) return
@@ -165,8 +158,6 @@ export default function Chatbot() {
     setInput('')
     setMessages(outgoingMessages)
     setThinking(true)
-
-    window.clearTimeout(responseTimer.current)
 
     try {
       const response = await api.post('/v1/chat', {
@@ -189,7 +180,6 @@ export default function Chatbot() {
   }
 
   const clearChat = () => {
-    window.clearTimeout(responseTimer.current)
     setThinking(false)
     setInput('')
     setMessages(INITIAL_MESSAGES)

@@ -6,20 +6,15 @@ import {
   ExternalLink,
   Flame,
   LocateFixed,
+  Loader2,
   MapPin,
   Phone,
   Siren,
 } from 'lucide-react'
 import { buttonHover, buttonTap, sectionGroup, sectionItem, sectionViewport } from '../lib/motion.js'
 import { type } from '../lib/typography.js'
-
-export const DEFAULT_NATIONAL_FALLBACK = {
-  emergency_numbers: [
-    { number: '999', label: 'National Emergency Service' },
-    { number: '16163', label: 'Fire Service & Civil Defence' },
-  ],
-  note: 'For urgent fire, rescue, ambulance, or police emergencies, call the national emergency numbers immediately.',
-}
+import { DEFAULT_NATIONAL_FALLBACK } from '../lib/emergencyDefaults.js'
+import { sectionShell, tabletContentWidth } from '../lib/layout.js'
 
 function cleanPhone(raw) {
   return String(raw ?? '').replace(/[^0-9+]/g, '')
@@ -189,6 +184,50 @@ function FireServiceSkeleton() {
   )
 }
 
+function FireServiceStatus({ tone = 'neutral', icon: Icon, title, message, actionLabel, onAction }) {
+  const toneClass =
+    tone === 'error'
+      ? 'border-[#fca5a5] bg-[#fef2f2] text-[#991b1b]'
+      : tone === 'warning'
+        ? 'border-[#fed7aa] bg-[#fff7ed] text-[#7c2d12]'
+        : 'border-[#e8e8e8] bg-white text-[#5e5e5e]'
+  const iconClass =
+    tone === 'error'
+      ? 'bg-white text-[#ef4444]'
+      : tone === 'warning'
+        ? 'bg-white text-[#c2410c]'
+        : 'bg-[#fff0ed] text-[#ff5330]'
+
+  return (
+    <motion.div
+      className={`mx-auto flex w-full flex-col items-center justify-center gap-3 rounded-xl border px-5 py-6 text-center ${toneClass}`}
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22, ease: 'easeOut' }}
+      role={tone === 'error' ? 'alert' : 'status'}
+    >
+      {Icon && (
+        <span className={`grid h-12 w-12 place-items-center rounded-full ${iconClass}`}>
+          <Icon size={22} className={Icon === Loader2 ? 'animate-spin' : undefined} />
+        </span>
+      )}
+      {title && <p className={`m-0 text-[#121212] ${type.label}`}>{title}</p>}
+      {message && <p className={`m-0 max-w-[640px] text-[#5e5e5e] ${type.bodySmall}`}>{message}</p>}
+      {actionLabel && onAction && (
+        <motion.button
+          className={`mt-1 inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-[#ff5330] bg-[#ff5330] px-5 text-white ${type.button}`}
+          type="button"
+          onClick={onAction}
+          whileHover={buttonHover}
+          whileTap={buttonTap}
+        >
+          {actionLabel}
+        </motion.button>
+      )}
+    </motion.div>
+  )
+}
+
 function FireServiceSection({
   geoStatus,
   fireStations,
@@ -212,7 +251,7 @@ function FireServiceSection({
   return (
     <section id="fire-services" className="scroll-mt-[100px] bg-[#fafafa]">
       <motion.div
-        className="mx-auto grid w-full max-w-[1440px] gap-8 px-5 py-14 sm:px-8 sm:py-16 md:px-10 md:py-20 lg:px-16 lg:py-[112px] xl:px-20"
+        className={`${sectionShell} grid gap-8`}
         variants={sectionGroup}
         initial="hidden"
         whileInView="visible"
@@ -237,7 +276,7 @@ function FireServiceSection({
           )}
         </motion.div>
 
-        <motion.div className="grid gap-6" variants={sectionItem}>
+        <motion.div className={`${tabletContentWidth} grid gap-6`} variants={sectionItem}>
           {geoStatus === 'idle' && (
             <motion.div
               className="mx-auto flex w-full flex-col items-center gap-4 rounded-2xl border border-[#ffd4ca] bg-[#fff6f4] p-5 text-center sm:p-6 md:flex-row md:text-left"
@@ -283,17 +322,26 @@ function FireServiceSection({
           )}
 
           {fireError && !fireLoading && (
-            <motion.div
-              className="mx-auto flex w-full items-start gap-3 rounded-xl border border-[#fca5a5] bg-[#fef2f2] px-4 py-3"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-            >
-              <AlertTriangle size={16} className="mt-0.5 shrink-0 text-[#ef4444]" />
-              <p className={`m-0 text-[#991b1b] ${type.bodySmall}`}>{fireError}</p>
-            </motion.div>
+            <FireServiceStatus
+              tone="error"
+              icon={AlertTriangle}
+              title="Fire service lookup failed"
+              message={fireError}
+              actionLabel="Try again"
+              onAction={onLocate}
+            />
           )}
 
-          {fireLoading && <FireServiceSkeleton />}
+          {fireLoading && (
+            <div className="grid gap-4">
+              <FireServiceStatus
+                icon={Loader2}
+                title="Searching fire service directory"
+                message="Detecting your district and loading nearby fire service stations."
+              />
+              <FireServiceSkeleton />
+            </div>
+          )}
 
           {!fireLoading && fireStations.length > 0 && (
             <div className="grid gap-5">
@@ -325,6 +373,17 @@ function FireServiceSection({
                 </div>
               )}
             </div>
+          )}
+
+          {!fireLoading && geoStatus === 'granted' && fireDistrict && fireStations.length === 0 && !fireError && (
+            <FireServiceStatus
+              tone="warning"
+              icon={AlertTriangle}
+              title="No local fire station list returned"
+              message="National emergency hotlines remain available below. Try refreshing your location if the district lookup did not match the directory."
+              actionLabel="Retry location lookup"
+              onAction={onLocate}
+            />
           )}
 
           <NationalHotlines fallback={nationalFallback || DEFAULT_NATIONAL_FALLBACK} />

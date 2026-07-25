@@ -19,9 +19,11 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { api } from '../config/api.js'
 import { GEOLOCATION_REQUIRED_MESSAGE, requestDeviceLocation } from '../lib/geolocation.js'
+import { sectionShell } from '../lib/layout.js'
 import { buttonHover, buttonTap, sectionGroup, sectionItem, sectionViewport } from '../lib/motion.js'
 import { type } from '../lib/typography.js'
-import FireServiceSection, { DEFAULT_NATIONAL_FALLBACK } from '../components/FireServiceSection.jsx'
+import { DEFAULT_NATIONAL_FALLBACK } from '../lib/emergencyDefaults.js'
+import FireServiceSection from '../components/FireServiceSection.jsx'
 
 // ─── Constants ───
 const DEFAULT_CENTER = [23.8103, 90.4125] // Dhaka
@@ -160,6 +162,50 @@ function ReliefSkeleton() {
   )
 }
 
+function ReliefStatusPanel({ tone = 'neutral', icon: Icon, title, message, actionLabel, onAction }) {
+  const toneClass =
+    tone === 'error'
+      ? 'border-[#fca5a5] bg-[#fef2f2] text-[#991b1b]'
+      : tone === 'warning'
+        ? 'border-[#fed7aa] bg-[#fff7ed] text-[#7c2d12]'
+        : 'border-[#e8e8e8] bg-white text-[#5e5e5e]'
+  const iconClass =
+    tone === 'error'
+      ? 'bg-white text-[#ef4444]'
+      : tone === 'warning'
+        ? 'bg-white text-[#c2410c]'
+        : 'bg-[#fff0ed] text-[#ff5330]'
+
+  return (
+    <motion.div
+      className={`flex w-full flex-col items-center justify-center gap-3 rounded-lg border px-5 py-6 text-center ${toneClass}`}
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22, ease: 'easeOut' }}
+      role={tone === 'error' ? 'alert' : 'status'}
+    >
+      {Icon && (
+        <span className={`grid h-12 w-12 place-items-center rounded-full ${iconClass}`}>
+          <Icon size={22} className={Icon === Loader2 ? 'animate-spin' : undefined} />
+        </span>
+      )}
+      {title && <p className={`m-0 text-[#121212] ${type.label}`}>{title}</p>}
+      {message && <p className={`m-0 max-w-[280px] ${type.bodySmall}`}>{message}</p>}
+      {actionLabel && onAction && (
+        <motion.button
+          type="button"
+          className={`mt-1 inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-[#ff5330] bg-[#ff5330] px-5 text-white ${type.button}`}
+          onClick={onAction}
+          whileHover={buttonHover}
+          whileTap={buttonTap}
+        >
+          {actionLabel}
+        </motion.button>
+      )}
+    </motion.div>
+  )
+}
+
 // ─── Place card ───
 function PlaceCard({ place, index, isActive, onClick, className = '' }) {
   return (
@@ -219,6 +265,7 @@ function Relief() {
   const radiusRef = useRef(null)
   const routeAbortRef = useRef(null)
   const locationRequestRef = useRef(null)
+  const reliefMapRef = useRef(null)
 
   // ─── Fire brigade state ───
   const [fireStations, setFireStations] = useState([])
@@ -239,6 +286,20 @@ function Relief() {
   const hiddenFireCount = Math.max(fireStations.length - initialFireCardCount, 0)
   const isMapLocked = geoStatus !== 'granted' || places.length === 0
 
+  const scrollReliefMapIntoView = useCallback(() => {
+    if (typeof window === 'undefined' || !window.matchMedia('(max-width: 1023px)').matches) return
+
+    window.requestAnimationFrame(() => {
+      const mapTop = reliefMapRef.current?.getBoundingClientRect().top
+      if (mapTop == null) return
+
+      window.scrollTo({
+        top: Math.max(0, window.scrollY + mapTop - 82),
+        behavior: 'smooth',
+      })
+    })
+  }, [])
+
   // Responsive card count: always show two visual rows first.
   useEffect(() => {
     function updateCardsPerRow() {
@@ -255,10 +316,6 @@ function Relief() {
     window.addEventListener('resize', updateCardsPerRow)
     return () => window.removeEventListener('resize', updateCardsPerRow)
   }, [])
-
-  useEffect(() => {
-    setFireShowAll(false)
-  }, [fireStations.length, fireDistrict])
 
   // Close radius dropdown on outside click
   useEffect(() => {
@@ -381,6 +438,7 @@ function Relief() {
     setFireNote(null)
     setFireStations([])
     setFireDistrict(null)
+    setFireShowAll(false)
 
     try {
       const geoRes = await fetch(
@@ -428,6 +486,7 @@ function Relief() {
       setFireStations(data.stations || [])
       setNationalFallback(data.national_fallback || DEFAULT_NATIONAL_FALLBACK)
       setFireNote(data.note || null)
+      setFireShowAll(false)
     } catch (err) {
       if (err.name === 'AbortError' || err.name === 'CanceledError') return
 
@@ -526,6 +585,7 @@ function Relief() {
 
     const nextIndex = activeResource === places.length - 1 ? 0 : activeResource + 1
     handlePlaceClick(nextIndex)
+    scrollReliefMapIntoView()
   }
 
   // ─── Center map on a place when clicking its card ───
@@ -587,7 +647,7 @@ function Relief() {
     <>
       <section id="relief" className="scroll-mt-[66px]">
       <motion.div
-        className="mx-auto grid w-full max-w-[1440px] justify-items-center gap-12 px-5 py-14 sm:px-8 sm:py-16 md:gap-[70px] md:px-10 md:py-20 lg:px-16 lg:py-[112px] xl:px-20"
+        className={`${sectionShell} grid justify-items-center gap-12 md:gap-[70px]`}
         variants={sectionGroup}
         initial="hidden"
         whileInView="visible"
@@ -692,7 +752,10 @@ function Relief() {
           variants={sectionItem}
         >
           {/* Left: Map */}
-          <div className="relative h-[340px] w-full overflow-hidden rounded-lg border border-[#c8c8c8] sm:h-[400px] md:h-[480px] lg:h-full">
+          <div
+            ref={reliefMapRef}
+            className="relative h-[340px] w-full overflow-hidden rounded-lg border border-[#c8c8c8] sm:h-[400px] md:h-[480px] lg:h-full"
+          >
             <MapContainer
               center={mapCenter}
               zoom={mapZoom}
@@ -782,7 +845,7 @@ function Relief() {
 
             {isMapLocked && (
               <div className="pointer-events-auto absolute inset-0 z-[999] flex items-center justify-center bg-black/20 px-4">
-                <div className="max-w-[280px] rounded-xl bg-white/95 px-6 py-5 text-center shadow-xl backdrop-blur">
+                <div className="max-w-[280px] rounded-lg border border-[#e8e8e8] bg-white/95 px-6 py-5 text-center shadow-xl backdrop-blur">
                   {geoStatus === 'locating' || loading ? (
                     <Loader2 size={28} className="mx-auto mb-2 animate-spin text-[#ff5330]" />
                   ) : (
@@ -800,6 +863,28 @@ function Relief() {
                   <p className={`m-0 mt-1 text-[#777] ${type.legal}`}>
                     Map interaction will unlock after nearby results appear.
                   </p>
+                </div>
+              </div>
+            )}
+
+            {!isMapLocked && routeStatus !== 'idle' && (
+              <div className="pointer-events-none absolute left-3 top-3 z-[1000] max-w-[calc(100%-24px)] rounded-lg border border-[#e8e8e8] bg-white/95 px-3.5 py-2.5 shadow-md backdrop-blur">
+                <div className="flex items-start gap-2.5">
+                  {routeStatus === 'loading' ? (
+                    <Loader2 size={16} className="mt-0.5 shrink-0 animate-spin text-[#ff5330]" />
+                  ) : (
+                    <AlertTriangle size={16} className="mt-0.5 shrink-0 text-[#c2410c]" />
+                  )}
+                  <div>
+                    <p className={`m-0 text-[#121212] ${type.label}`}>
+                      {routeStatus === 'loading' ? 'Calculating walking route' : 'Route service unavailable'}
+                    </p>
+                    <p className={`m-0 mt-0.5 text-[#777] ${type.legal}`}>
+                      {routeStatus === 'loading'
+                        ? 'The map will update when the path is ready.'
+                        : 'Showing a direct fallback line to the selected open place.'}
+                    </p>
+                  </div>
                 </div>
               </div>
             )}
@@ -823,13 +908,15 @@ function Relief() {
             {loading ? (
               <ReliefSkeleton />
             ) : error ? (
-              <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-                <div className="grid h-12 w-12 place-items-center rounded-full bg-[#fff0ed]">
-                  <AlertTriangle size={22} className="text-[#ff5330]" />
-                </div>
-                <p className={`m-0 max-w-[240px] text-[#5e5e5e] ${type.bodySmall}`}>
-                  {error}
-                </p>
+              <div className="flex flex-1 items-center justify-center p-4">
+                <ReliefStatusPanel
+                  tone="error"
+                  icon={AlertTriangle}
+                  title="Open-place search failed"
+                  message={error}
+                  actionLabel="Try again"
+                  onAction={() => locateAndFetch(radiusM)}
+                />
               </div>
             ) : places.length > 0 ? (
               <div className="grid min-h-0 flex-1 content-start gap-3 overflow-y-auto p-4">
@@ -845,9 +932,11 @@ function Relief() {
               </div>
             ) : (
               <div className="flex flex-1 items-center justify-center p-6 text-center">
-                <p className={`m-0 text-[#aaa] ${type.bodySmall}`}>
-                  Click &quot;Find Open Places&quot; above to search.
-                </p>
+                <ReliefStatusPanel
+                  icon={Search}
+                  title="No search started"
+                  message="Click Find Open Places above to search nearby open areas."
+                />
               </div>
             )}
           </div>
@@ -869,16 +958,20 @@ function Relief() {
 
             <div className="p-4 sm:p-5">
               {loading ? (
-                <div className="flex items-center justify-center py-10">
-                  <Loader2 size={28} className="animate-spin text-[#ff5330]" />
-                </div>
+                <ReliefStatusPanel
+                  icon={Loader2}
+                  title="Searching nearby open places"
+                  message="Checking parks, fields, playgrounds, and other open areas within your selected radius."
+                />
               ) : error ? (
-                <div className="flex flex-col items-center gap-3 py-6 text-center">
-                  <AlertTriangle size={22} className="text-[#ff5330]" />
-                  <p className={`m-0 text-[#5e5e5e] ${type.bodySmall}`}>
-                    {error}
-                  </p>
-                </div>
+                <ReliefStatusPanel
+                  tone="error"
+                  icon={AlertTriangle}
+                  title="Open-place search failed"
+                  message={error}
+                  actionLabel="Try again"
+                  onAction={() => locateAndFetch(radiusM)}
+                />
               ) : places.length > 0 && activeItem ? (
                 <>
                   <AnimatePresence mode="wait">
@@ -940,9 +1033,11 @@ function Relief() {
                   </div>
                 </>
               ) : (
-                <p className={`m-0 py-6 text-center text-[#aaa] ${type.bodySmall}`}>
-                  Click &quot;Find Open Places&quot; above to search.
-                </p>
+                <ReliefStatusPanel
+                  icon={Search}
+                  title="No search started"
+                  message="Click Find Open Places above to search nearby open areas."
+                />
               )}
             </div>
           </div>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlertTriangle,
@@ -218,7 +218,7 @@ export default function EarthquakeNotificationButton() {
     )
   }, [earthquakes])
 
-  const fetchRecentEarthquakes = async ({ silent = false } = {}) => {
+  const fetchRecentEarthquakes = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true)
     setError(null)
 
@@ -244,27 +244,38 @@ export default function EarthquakeNotificationButton() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
-    fetchRecentEarthquakes({ silent: false })
+    const initialTimer = window.setTimeout(() => {
+      fetchRecentEarthquakes({ silent: false })
+    }, 0)
 
     pollingRef.current = window.setInterval(() => {
       fetchRecentEarthquakes({ silent: true })
     }, POLL_INTERVAL_MS)
 
-    return () => window.clearInterval(pollingRef.current)
-  }, [])
+    return () => {
+      window.clearTimeout(initialTimer)
+      window.clearInterval(pollingRef.current)
+    }
+  }, [fetchRecentEarthquakes])
 
   useEffect(() => {
     if (!open || earthquakes.length === 0) return
 
-    const nextSeen = Array.from(
-      new Set([...earthquakes.map((quake) => quake.id).filter(Boolean), ...seenIds])
-    )
+    const seenTimer = window.setTimeout(() => {
+      setSeenIds((current) => {
+        const nextSeen = Array.from(
+          new Set([...earthquakes.map((quake) => quake.id).filter(Boolean), ...current])
+        )
 
-    setSeenIds(nextSeen)
-    saveSeenIds(nextSeen)
+        saveSeenIds(nextSeen)
+        return nextSeen
+      })
+    }, 0)
+
+    return () => window.clearTimeout(seenTimer)
   }, [open, earthquakes])
 
   return (

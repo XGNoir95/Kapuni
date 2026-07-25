@@ -5,7 +5,7 @@
 import { Router } from "express";
 import { rateLimit } from "../middleware/rateLimit.js";
 import { validateRequest, newsSchema } from "../middleware/validate.js";
-import { getCachedNews } from "../services/newsClient.js";
+import { getNews } from "../services/newsClient.js";
 
 const router = Router();
 
@@ -17,7 +17,7 @@ router.get(
   async (req, res) => {
     try {
       const { page, country } = req.query;
-      const result = await getCachedNews(page, country);
+      const result = await getNews(page, country);
 
       return res.status(200).json({
         ...result,

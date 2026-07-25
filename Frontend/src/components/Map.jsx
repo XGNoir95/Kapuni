@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
+import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { api } from '../config/api.js'
+import { sectionShell } from '../lib/layout.js'
 import { buttonHover, buttonTap, sectionGroup, sectionItem, sectionViewport } from '../lib/motion.js'
 import { type } from '../lib/typography.js'
 import { BD_VIEWBOX, BD_DIVISIONS, BD_OUTLINE, BD_PROJECTION } from '../assets/bangladesh.js'
@@ -249,7 +251,12 @@ function QrScanAnimation() {
           fill="url(#bd-qr-scan-gradient)"
           initial={{ y: -92 }}
           animate={{ y: QR_SCAN_BOX.height + 92 }}
-          transition={{ duration: SCAN_DURATION_SECONDS, ease: [0.45, 0, 0.2, 1] }}
+          transition={{
+            duration: SCAN_DURATION_SECONDS,
+            ease: [0.45, 0, 0.2, 1],
+            repeat: Infinity,
+            repeatDelay: 0.18,
+          }}
         />
         <motion.line
           x1={QR_SCAN_BOX.x}
@@ -261,7 +268,12 @@ function QrScanAnimation() {
           strokeWidth="2.5"
           initial={{ y: 0 }}
           animate={{ y: QR_SCAN_BOX.height }}
-          transition={{ duration: SCAN_DURATION_SECONDS, ease: [0.45, 0, 0.2, 1] }}
+          transition={{
+            duration: SCAN_DURATION_SECONDS,
+            ease: [0.45, 0, 0.2, 1],
+            repeat: Infinity,
+            repeatDelay: 0.18,
+          }}
         />
       </g>
 
@@ -318,6 +330,8 @@ function Map() {
   const [hoveredHeatPoint, setHoveredHeatPoint] = useState(null)
   const [scanComplete, setScanComplete] = useState(false)
   const [scanVisible, setScanVisible] = useState(false)
+  const [scanMinimumElapsed, setScanMinimumElapsed] = useState(false)
+  const [heatmapError, setHeatmapError] = useState(null)
 
   const mapTransition = { duration: 0.68, ease: [0.22, 1, 0.36, 1] }
   const alignedTextColumn = 'w-full max-w-[560px] sm:mx-auto lg:mx-0'
@@ -329,11 +343,14 @@ function Map() {
     let retryTimer
 
     async function loadHeatmap() {
+      setHeatmapError(null)
+
       const applyHeatmapPayload = (payload) => {
         const layers = payload?.layers || []
         setHeatmapData(payload || null)
 
         if (layers.length > 0) {
+          setHeatmapError(null)
           const hasDefault = layers.some((layer) => layer.id === HEATMAP_DEFAULT_LAYER)
           setActiveLayerId(hasDefault ? HEATMAP_DEFAULT_LAYER : layers[0].id)
           return true
@@ -381,16 +398,22 @@ function Map() {
           }, 4500)
           return
         }
+
+        setHeatmapError('Hazard heatmap data is temporarily unavailable. Please try again.')
       } catch (err) {
         if (err.name === 'CanceledError' || err.name === 'AbortError') return
 
         console.error('[Map] Failed to load hazard heatmap:', err)
 
         try {
-          await applyFallback()
+          const fallbackApplied = await applyFallback()
+          if (!fallbackApplied) {
+            setHeatmapError('Hazard heatmap data is temporarily unavailable. Please try again.')
+          }
         } catch (fallbackErr) {
           if (fallbackErr.name === 'AbortError') return
           console.error('[Map] Static heatmap fallback failed:', fallbackErr)
+          setHeatmapError('Hazard heatmap data is temporarily unavailable. Please try again.')
         }
       }
     }
@@ -429,43 +452,61 @@ function Map() {
       .filter((point) => point.x >= -40 && point.x <= 690 && point.y >= -40 && point.y <= 920)
   }, [activeLayer])
 
-  const showHeatmap = isExpanded && projectedHeatPoints.length > 0 && scanComplete
+  const heatmapReady = isExpanded && projectedHeatPoints.length > 0
+  const showHeatmap = heatmapReady && scanComplete
 
   useEffect(() => {
-    let fadeTimer
+    if (!isExpanded) return undefined
 
-    if (!isExpanded) {
-      setScanComplete(false)
-      setScanVisible(false)
-      setHoveredHeatPoint(null)
-      return undefined
+    const minimumScanTimer = window.setTimeout(() => {
+      setScanMinimumElapsed(true)
+    }, SCAN_DURATION_MS)
+
+    return () => {
+      window.clearTimeout(minimumScanTimer)
     }
+  }, [isExpanded])
 
-    setScanComplete(false)
-    setScanVisible(true)
-    setHoveredHeatPoint(null)
+  useEffect(() => {
+    if (!heatmapReady || !scanMinimumElapsed || scanComplete) return undefined
 
-    const timer = window.setTimeout(() => {
+    let fadeTimer
+    const completeTimer = window.setTimeout(() => {
       setScanComplete(true)
       fadeTimer = window.setTimeout(() => {
         setScanVisible(false)
       }, SCAN_FADE_MS)
-    }, SCAN_DURATION_MS)
+    }, 0)
 
     return () => {
-      window.clearTimeout(timer)
+      window.clearTimeout(completeTimer)
       if (fadeTimer) window.clearTimeout(fadeTimer)
     }
-  }, [isExpanded])
+  }, [heatmapReady, scanComplete, scanMinimumElapsed])
 
   const handleExpand = () => {
+    setHeatmapError(null)
+    setScanComplete(false)
+    setScanVisible(true)
+    setScanMinimumElapsed(false)
+    setHoveredHeatPoint(null)
     setIsExpanded(true)
+  }
+
+  const handleHeatmapRetry = () => {
+    setHeatmapData(null)
+    setHeatmapError(null)
+    setScanComplete(false)
+    setScanVisible(true)
+    setScanMinimumElapsed(false)
+    setHoveredHeatPoint(null)
+    setHeatmapRetry((value) => value + 1)
   }
 
   return (
     <section id="map" className="relative -mt-px scroll-mt-[100px] overflow-hidden bg-[#fafafa]">
       <motion.div
-        className={`mx-auto flex w-full max-w-[1440px] flex-col items-center px-5 pb-16 pt-6 sm:px-8 md:px-10 md:pb-20 lg:flex-row lg:px-16 lg:pb-28 xl:px-20 ${
+        className={`${sectionShell} flex flex-col items-center lg:flex-row ${
           isExpanded ? 'gap-8 lg:gap-0' : 'gap-10 lg:gap-0'
         }`}
         variants={sectionGroup}
@@ -778,7 +819,7 @@ function Map() {
               )
             })}
 
-            {scanVisible && (
+            {scanVisible && !heatmapError && (
               <motion.g
                 initial={{ opacity: 0 }}
                 animate={{ opacity: scanComplete ? 0 : 1 }}
@@ -788,6 +829,32 @@ function Map() {
               </motion.g>
             )}
           </svg>
+
+          {heatmapError && isExpanded && (
+            <motion.div
+              className="absolute left-1/2 top-1/2 z-30 w-[min(340px,calc(100%-32px))] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-[#fca5a5] bg-[#fef2f2]/95 px-5 py-4 text-center shadow-[0_18px_46px_rgba(18,18,18,0.16)] backdrop-blur"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.24, ease: 'easeOut' }}
+              role="alert"
+            >
+              <span className="mx-auto grid h-11 w-11 place-items-center rounded-full bg-white text-[#ef4444]">
+                <AlertTriangle size={21} />
+              </span>
+              <p className={`m-0 mt-3 text-[#121212] ${type.label}`}>Heatmap could not load</p>
+              <p className={`m-0 mt-1 text-[#991b1b] ${type.bodySmall}`}>{heatmapError}</p>
+              <motion.button
+                type="button"
+                className={`mx-auto mt-4 inline-flex min-h-10 items-center justify-center gap-2 rounded-full border border-[#ff5330] bg-[#ff5330] px-5 text-white ${type.button}`}
+                onClick={handleHeatmapRetry}
+                whileHover={buttonHover}
+                whileTap={buttonTap}
+              >
+                <RefreshCw size={15} />
+                Retry heatmap
+              </motion.button>
+            </motion.div>
+          )}
 
           {showHeatmap && <HeatmapTooltip point={hoveredHeatPoint} />}
         </motion.div>

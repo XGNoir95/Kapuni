@@ -9,6 +9,11 @@ import { getCache, setCache } from "./redisClient.js";
 const NEWS_CACHE_KEY = "news:list:v1";
 const NEWS_CACHE_TTL = 30 * 60; // 30 minutes in seconds
 const NEWS_PAGE_SIZE = 10;
+const NEWS_REFRESH_WAIT_MS = 18_000;
+
+let memoryNewsCache = [];
+let memoryNewsCacheUpdatedAt = 0;
+let activeRefreshPromise = null;
 
 // ─── Sanitization ───
 // Strip all HTML tags from titles/summaries — defense against malicious upstream.
@@ -50,7 +55,7 @@ async function fetchFromCurrents(query = "earthquake") {
         language: "en",
         type: 1, // news articles
       },
-      timeout: 10_000,
+      timeout: 8_000,
     });
 
     const articles = response.data?.news;
@@ -81,7 +86,7 @@ async function fetchFromGDELT(query = "earthquake") {
         format: "json",
         sort: "DateDesc",
       },
-      timeout: 10_000,
+      timeout: 8_000,
     });
 
     const articles = response.data?.articles;
@@ -121,6 +126,16 @@ function filterEarthquakeArticles(articles) {
 }
 
 export async function refreshNewsCache() {
+  if (activeRefreshPromise) return activeRefreshPromise;
+
+  activeRefreshPromise = refreshNewsCacheNow().finally(() => {
+    activeRefreshPromise = null;
+  });
+
+  return activeRefreshPromise;
+}
+
+async function refreshNewsCacheNow() {
   console.log("[News] Refreshing earthquake news cache...");
 
   // Try Currents with Bangladesh focus first
@@ -149,11 +164,52 @@ export async function refreshNewsCache() {
   }
 
   if (articles && articles.length > 0) {
+    memoryNewsCache = articles;
+    memoryNewsCacheUpdatedAt = Date.now();
     await setCache(NEWS_CACHE_KEY, articles, NEWS_CACHE_TTL);
     console.log(`[News] Cached ${articles.length} earthquake-related articles.`);
+    return articles;
   } else {
     console.warn("[News] No earthquake articles found from any source.");
+    return [];
   }
+}
+
+function paginateArticles(articles, page = 1, country = null) {
+  // Optional country filter (loose substring match on title/source)
+  let filtered = articles;
+  if (country) {
+    const lower = country.toLowerCase();
+    filtered = articles.filter(
+      (a) =>
+        (a.title && a.title.toLowerCase().includes(lower)) ||
+        (a.summary && a.summary.toLowerCase().includes(lower)) ||
+        (a.source_name && a.source_name.toLowerCase().includes(lower))
+    );
+  }
+
+  const safePage = Math.max(1, Number(page) || 1);
+  const start = (safePage - 1) * NEWS_PAGE_SIZE;
+  const pageArticles = filtered.slice(start, start + NEWS_PAGE_SIZE);
+
+  return {
+    articles: pageArticles,
+    page: safePage,
+    total: filtered.length,
+    page_size: NEWS_PAGE_SIZE,
+    cache_updated_at: memoryNewsCacheUpdatedAt
+      ? new Date(memoryNewsCacheUpdatedAt).toISOString()
+      : null,
+  };
+}
+
+function waitForRefreshWithTimeout() {
+  const refresh = refreshNewsCache();
+  const timeout = new Promise((resolve) => {
+    setTimeout(() => resolve(null), NEWS_REFRESH_WAIT_MS);
+  });
+
+  return Promise.race([refresh, timeout]);
 }
 
 /**
@@ -163,31 +219,41 @@ export async function refreshNewsCache() {
  * @returns {Promise<{ articles: Array, page: number, total: number, page_size: number }>}
  */
 export async function getCachedNews(page = 1, country = null) {
-  const allArticles = ((await getCache(NEWS_CACHE_KEY)) || []).filter(
+  const redisArticles = ((await getCache(NEWS_CACHE_KEY)) || []).filter(
     (a) => sanitizeImageUrl(a?.image_url)
   );
+  const allArticles = redisArticles.length > 0 ? redisArticles : memoryNewsCache;
 
-  // Optional country filter (loose substring match on title/source)
-  let filtered = allArticles;
-  if (country) {
-    const lower = country.toLowerCase();
-    filtered = allArticles.filter(
-      (a) =>
-        (a.title && a.title.toLowerCase().includes(lower)) ||
-        (a.summary && a.summary.toLowerCase().includes(lower)) ||
-        (a.source_name && a.source_name.toLowerCase().includes(lower))
-    );
+  if (redisArticles.length > 0) {
+    memoryNewsCache = redisArticles;
+    memoryNewsCacheUpdatedAt = Date.now();
   }
 
-  const start = (page - 1) * NEWS_PAGE_SIZE;
-  const pageArticles = filtered.slice(start, start + NEWS_PAGE_SIZE);
+  return paginateArticles(allArticles, page, country);
+}
 
+export async function getNews(page = 1, country = null) {
+  const cached = await getCachedNews(page, country);
+  if (cached.total > 0) return { ...cached, source: "cache" };
+
+  await waitForRefreshWithTimeout();
+
+  const refreshed = await getCachedNews(page, country);
   return {
-    articles: pageArticles,
-    page,
-    total: filtered.length,
-    page_size: NEWS_PAGE_SIZE,
+    ...refreshed,
+    source: refreshed.total > 0 ? "refreshed" : "empty",
+    refresh_in_progress: Boolean(activeRefreshPromise),
   };
 }
 
-export default { refreshNewsCache, getCachedNews };
+export function getNewsRefreshStatus() {
+  return {
+    refresh_in_progress: Boolean(activeRefreshPromise),
+    memory_cache_count: memoryNewsCache.length,
+    memory_cache_updated_at: memoryNewsCacheUpdatedAt
+      ? new Date(memoryNewsCacheUpdatedAt).toISOString()
+      : null,
+  };
+}
+
+export default { refreshNewsCache, getCachedNews, getNews, getNewsRefreshStatus };

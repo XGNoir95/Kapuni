@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowLeft,
@@ -10,12 +10,14 @@ import {
   Newspaper,
 } from 'lucide-react'
 import { api } from '../config/api.js'
+import { sectionShell } from '../lib/layout.js'
 import { buttonTap, sectionGroup, sectionItem, sectionViewport } from '../lib/motion.js'
 import { type } from '../lib/typography.js'
 
 // ─── Constants ───
 const SLIDE_TRANSITION = { duration: 0.32, ease: 'easeOut' }
 const AUTO_ROTATE_MS = 8000
+const ALERT_RETRY_DELAYS_MS = [1500, 3500, 6500]
 
 /**
  * Format a date string into a human-readable relative or absolute form.
@@ -74,10 +76,6 @@ function AlertSkeleton() {
 // ─── Image with fallback ───
 function ArticleImage({ src, alt }) {
   const [status, setStatus] = useState('loading')
-
-  useEffect(() => {
-    setStatus('loading')
-  }, [src])
 
   if (!src) {
     return (
@@ -150,18 +148,45 @@ function Alerts() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [activeIndex, setActiveIndex] = useState(0)
+  const retryTimerRef = useRef(null)
+
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimerRef.current) {
+      window.clearTimeout(retryTimerRef.current)
+      retryTimerRef.current = null
+    }
+  }, [])
 
   // Fetch earthquake news from backend
-  const fetchNews = useCallback(async () => {
+  const fetchNews = useCallback(async function fetchNewsRequest(attempt = 0) {
+    if (attempt === 0) clearRetryTimer()
+
     setLoading(true)
     setError(null)
+    let scheduledRetry = false
+
     try {
       const response = await api.get('/v1/news/earthquakes', {
         params: { page: 1 },
+        timeout: 25000,
       })
       const fetched = response.data?.articles || []
       if (fetched.length === 0) {
-        setError('No earthquake news available at the moment.')
+        const retryDelay = ALERT_RETRY_DELAYS_MS[attempt]
+        if (response.data?.refresh_in_progress && retryDelay) {
+          scheduledRetry = true
+          retryTimerRef.current = window.setTimeout(() => {
+            retryTimerRef.current = null
+            fetchNewsRequest(attempt + 1)
+          }, retryDelay)
+          return
+        }
+
+        setError(
+          response.data?.refresh_in_progress
+            ? 'Earthquake news is still refreshing. Please try again shortly.'
+            : 'No earthquake news available at the moment.'
+        )
       }
       setArticles(fetched)
       setActiveIndex(0)
@@ -175,13 +200,14 @@ function Alerts() {
       setError(message)
       setArticles([])
     } finally {
-      setLoading(false)
+      if (!scheduledRetry) setLoading(false)
     }
-  }, [])
+  }, [clearRetryTimer])
 
   useEffect(() => {
     fetchNews()
-  }, [fetchNews])
+    return () => clearRetryTimer()
+  }, [clearRetryTimer, fetchNews])
 
   // Auto-rotate slides
   useEffect(() => {
@@ -220,13 +246,19 @@ function Alerts() {
       )
     }
 
-    return <ArticleImage src={activeArticle.image_url} alt={activeArticle.title} />
+    return (
+      <ArticleImage
+        key={activeArticle.image_url || activeArticle.source_url || activeArticle.title}
+        src={activeArticle.image_url}
+        alt={activeArticle.title}
+      />
+    )
   }
 
   return (
     <section id="alerts" className="scroll-mt-[66px]">
       <motion.div
-        className="mx-auto w-full max-w-[1440px] px-5 py-10 sm:px-8 sm:py-12 md:px-10 md:py-14 lg:px-16 lg:py-16 xl:px-20"
+        className={sectionShell}
         variants={sectionGroup}
         initial="hidden"
         whileInView="visible"

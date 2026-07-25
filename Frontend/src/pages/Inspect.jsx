@@ -8,6 +8,7 @@ import {
 import { api } from '../config/api.js'
 import InspectResults from '../components/InspectResults.jsx'
 import { GEOLOCATION_REQUIRED_MESSAGE, requestDeviceLocation } from '../lib/geolocation.js'
+import { sectionShell } from '../lib/layout.js'
 import { buttonTap, sectionGroup, sectionItem, sectionViewport } from '../lib/motion.js'
 import { type } from '../lib/typography.js'
 
@@ -401,10 +402,12 @@ function Inspect() {
   const openCameraPicker = () => cameraRef.current?.click()
   const openQuestionnaireFaq = (event) => {
     event.preventDefault()
-    const faq = document.getElementById('faq-questionnaires')
     window.history.pushState(null, '', '#faq-questionnaires')
-    window.dispatchEvent(new Event('hashchange'))
-    faq?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    window.dispatchEvent(
+      new CustomEvent('kompon:open-faq', {
+        detail: { id: 'faq-questionnaires' },
+      })
+    )
   }
 
   /* Navigation */
@@ -452,7 +455,7 @@ function Inspect() {
   return (
     <section id="inspect" className="scroll-mt-[66px]">
       <motion.div
-        className="mx-auto grid w-full max-w-[1440px] items-stretch gap-10 px-5 py-14 sm:px-8 sm:py-16 md:px-10 md:py-20 lg:grid-cols-[minmax(0,520px)_minmax(360px,1fr)] lg:gap-20 lg:px-16 lg:py-[112px] xl:gap-[120px] xl:px-20"
+        className={`${sectionShell} grid items-stretch gap-10 lg:grid-cols-[minmax(0,520px)_minmax(360px,1fr)] lg:gap-20 xl:gap-[120px]`}
         variants={sectionGroup} initial="hidden" whileInView="visible" viewport={sectionViewport}
       >
         {/* Title */}

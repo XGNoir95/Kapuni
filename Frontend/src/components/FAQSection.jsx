@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Bell, Building2, ChevronDown, ClipboardList, MapPinned, ShieldCheck } from 'lucide-react'
+import { sectionShell, tabletContentWidth } from '../lib/layout.js'
 import { buttonTap, sectionGroup, sectionItem, sectionViewport } from '../lib/motion.js'
 import { type } from '../lib/typography.js'
 
@@ -157,20 +158,45 @@ function getIndexFromHash() {
 function FAQSection() {
   const [openIndex, setOpenIndex] = useState(getIndexFromHash)
 
+  const openFaqById = useCallback((id, shouldScroll = false) => {
+    const index = faqs.findIndex((item) => item.id === id)
+    if (index < 0) return
+
+    setOpenIndex(index)
+
+    if (shouldScroll) {
+      window.requestAnimationFrame(() => {
+        document
+          .getElementById(id)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      })
+    }
+  }, [])
+
   useEffect(() => {
     const openFromHash = () => {
-      const index = getIndexFromHash()
-      if (index != null) setOpenIndex(index)
+      const id = window.location.hash.replace('#', '')
+      if (id) openFaqById(id)
     }
 
     window.addEventListener('hashchange', openFromHash)
     return () => window.removeEventListener('hashchange', openFromHash)
-  }, [])
+  }, [openFaqById])
+
+  useEffect(() => {
+    const openFromEvent = (event) => {
+      const id = event.detail?.id
+      if (id) openFaqById(id, true)
+    }
+
+    window.addEventListener('kompon:open-faq', openFromEvent)
+    return () => window.removeEventListener('kompon:open-faq', openFromEvent)
+  }, [openFaqById])
 
   return (
     <section id="faq" className="scroll-mt-[100px] bg-[#fafafa]">
       <motion.div
-        className="mx-auto grid w-full max-w-[1440px] gap-10 px-5 py-14 sm:px-8 sm:py-16 md:px-10 md:py-20 lg:px-16 lg:py-[112px] xl:px-20"
+        className={`${sectionShell} grid gap-10`}
         variants={sectionGroup}
         initial="hidden"
         whileInView="visible"
@@ -187,7 +213,7 @@ function FAQSection() {
         </motion.div>
 
         <motion.div
-          className="grid w-full grid-cols-1 gap-4 sm:gap-5"
+          className={`${tabletContentWidth} grid grid-cols-1 gap-4 sm:gap-5`}
           variants={sectionItem}
         >
           {faqs.map((item, index) => (
